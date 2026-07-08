@@ -1,0 +1,206 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 1200-impact.xml
+  Tactic : Impact
+  MITRE  : T1486 (Data Encrypted for Impact / Ransomware),
+           T1490 (Inhibit System Recovery),
+           T1489 (Service Stop), T1485 (Data Destruction)
+  IDs    : 101100 – 101199
+  Author : SOC Detection Engineering Lab
+  ============================================================
+-->
+
+<group name="impact,threat_hunting">
+
+  <!-- ========================================================
+       RANSOMWARE INDICATORS
+       ======================================================== -->
+
+  <!-- Rule 101100: Mass file rename with suspicious extension (Windows FIM) -->
+  <rule id="101100" level="14" frequency="30" timeframe="60">
+    <if_group>syscheck</if_group>
+    <field name="syscheck.event">modified</field>
+    <field name="syscheck.path">\.encrypted|\.locked|\.crypt|\.ransom|\.pay2decrypt|\.wncry|\.locky|\.zepto|\.cerber|\.ryuk</field>
+    <description>
+      CRITICAL: 30+ files with ransomware extensions modified in 60 seconds.
+      Mass file renaming to ransomware extensions is definitive ransomware activity (T1486).
+    </description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+    <group>impact,ransomware,file_encryption,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101101: Mass file modification (general — >100 in 60s) -->
+  <rule id="101101" level="13" frequency="100" timeframe="60">
+    <if_group>syscheck</if_group>
+    <field name="syscheck.event">modified</field>
+    <description>
+      100+ file modifications in 60 seconds — possible ransomware encryption activity (T1486).
+    </description>
+    <mitre>
+      <id>T1486</id>
+    </mitre>
+    <group>impact,ransomware,mass_modification,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101102: Shadow copy deletion via vssadmin -->
+  <rule id="101102" level="15">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">vssadmin.exe</field>
+    <field name="win.eventdata.commandLine">delete shadows|resize shadowstorage|delete shadowcopy</field>
+    <description>
+      CRITICAL: Shadow copy deletion via vssadmin.exe by $(win.eventdata.user).
+      Deleting shadow copies is the pre-encryption step used by nearly all ransomware (T1490).
+    </description>
+    <mitre>
+      <id>T1490</id>
+    </mitre>
+    <group>impact,ransomware,shadow_copy,critical,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101103: Shadow copy deletion via WMIC or PowerShell -->
+  <rule id="101103" level="15">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine">shadowcopy delete|Win32_ShadowCopy.*Delete|Get-WmiObject.*ShadowCopy|Remove-WmiObject.*ShadowCopy</field>
+    <description>
+      CRITICAL: Shadow copy deletion via WMIC or PowerShell by $(win.eventdata.user).
+      Alternative shadow copy removal methods used by ransomware families like REvil and Ryuk (T1490).
+    </description>
+    <mitre>
+      <id>T1490</id>
+    </mitre>
+    <group>impact,ransomware,shadow_copy,critical,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101104: bcdedit used to disable recovery -->
+  <rule id="101104" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">bcdedit.exe</field>
+    <field name="win.eventdata.commandLine">recoveryenabled no|bootstatuspolicy ignoreallfailures</field>
+    <description>
+      bcdedit.exe disabling Windows recovery by $(win.eventdata.user).
+      Disabling recovery prevents remediation after ransomware deployment (T1490).
+    </description>
+    <mitre>
+      <id>T1490</id>
+    </mitre>
+    <group>impact,ransomware,recovery_disable,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101105: wbadmin delete — backup catalog deletion -->
+  <rule id="101105" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">wbadmin.exe</field>
+    <field name="win.eventdata.commandLine">delete catalog|delete backup|delete systemstaterecovery</field>
+    <description>
+      wbadmin.exe deleting Windows backup catalog by $(win.eventdata.user).
+      Deleting backup catalogs removes the ability to restore from Windows Backup (T1490).
+    </description>
+    <mitre>
+      <id>T1490</id>
+    </mitre>
+    <group>impact,ransomware,backup_delete,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101106: Ransomware dropper pattern — triple impact chain correlation -->
+  <rule id="101106" level="15" timeframe="300">
+    <if_matched_sid>101103,101102</if_matched_sid>
+    <if_matched_sid>101100,101101</if_matched_sid>
+    <description>
+      CRITICAL RANSOMWARE: Shadow deletion followed by mass file encryption detected.
+      This sequence matches the exact deployment pattern of most ransomware families (T1486, T1490).
+    </description>
+    <mitre>
+      <id>T1486</id>
+      <id>T1490</id>
+    </mitre>
+    <group>impact,ransomware,correlation,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       SERVICE DISRUPTION / WIPER
+       ======================================================== -->
+
+  <!-- Rule 101110: Bulk service termination -->
+  <rule id="101110" level="13" frequency="5" timeframe="30">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">net.exe|sc.exe|taskkill.exe</field>
+    <field name="win.eventdata.commandLine">stop |/f /im|delete</field>
+    <same_field>win.eventdata.user</same_field>
+    <description>
+      5+ service or process termination commands in 30 seconds by $(win.eventdata.user).
+      Bulk service killing precedes ransomware encryption to ensure file access (T1489).
+    </description>
+    <mitre>
+      <id>T1489</id>
+    </mitre>
+    <group>impact,service_kill,bulk,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101111: rm -rf on critical Linux directories -->
+  <rule id="101111" level="15">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">rm</field>
+    <field name="audit.execve.a1">-rf|-fr</field>
+    <field name="audit.execve.a2">/etc|/var|/home|/root|/|/boot|/usr|/opt</field>
+    <description>
+      CRITICAL: rm -rf targeting critical system directories by $(audit.auid).
+      This is a wiper or destructive attack against the Linux file system (T1485).
+    </description>
+    <mitre>
+      <id>T1485</id>
+    </mitre>
+    <group>impact,wiper,linux,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       DDOS INDICATORS (via Suricata)
+       ======================================================== -->
+
+  <!-- Rule 101120: Suricata SYN flood detected -->
+  <rule id="101120" level="12">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">SYN Flood|ET DOS SYN|TCP Flood</field>
+    <description>
+      Suricata: SYN flood DoS attack detected from $(srcip).
+      SYN floods exhaust connection tables to cause service denial (T1498.001).
+    </description>
+    <mitre>
+      <id>T1498</id>
+    </mitre>
+    <group>impact,ddos,syn_flood,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101121: Suricata UDP flood detected -->
+  <rule id="101121" level="12">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">UDP Flood|ET DOS UDP|DNS Amplification|NTP Amplification</field>
+    <description>
+      Suricata: UDP flood or amplification attack detected from $(srcip).
+      UDP floods and amplification attacks are used for volumetric DDoS (T1498.001).
+    </description>
+    <mitre>
+      <id>T1498</id>
+    </mitre>
+    <group>impact,ddos,udp_flood,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101122: Suricata HTTP flood detected -->
+  <rule id="101122" level="12">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">HTTP Flood|GET Flood|POST Flood|Layer 7|Application DDoS</field>
+    <description>
+      Suricata: HTTP application-layer DDoS attack detected from $(srcip).
+      Layer 7 floods target web applications to exhaust resources (T1499).
+    </description>
+    <mitre>
+      <id>T1499</id>
+    </mitre>
+    <group>impact,ddos,http_flood,threat_hunting</group>
+  </rule>
+
+</group>

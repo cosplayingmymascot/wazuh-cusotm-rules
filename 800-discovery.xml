@@ -1,0 +1,282 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 800-discovery.xml
+  Tactic : Discovery
+  MITRE  : T1082 (System Info), T1087 (Account Discovery),
+           T1057 (Process Discovery), T1083 (File Discovery),
+           T1016 (Network Config), T1018 (Remote System Discovery)
+  IDs    : 100700 – 100799
+  Author : SOC Detection Engineering Lab
+  ============================================================
+-->
+
+<group name="discovery,threat_hunting">
+
+  <!-- ========================================================
+       WINDOWS DISCOVERY COMMANDS (via Sysmon Event 1)
+       ======================================================== -->
+
+  <!-- Rule 100700: whoami executed on Windows -->
+  <rule id="100700" level="8">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">whoami.exe</field>
+    <description>
+      whoami.exe executed by $(win.eventdata.user) on $(win.system.computer).
+      Attackers run whoami to confirm current user context after initial access (T1033).
+    </description>
+    <mitre>
+      <id>T1033</id>
+    </mitre>
+    <group>discovery,whoami,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100701: systeminfo executed -->
+  <rule id="100701" level="8">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">systeminfo.exe</field>
+    <description>
+      systeminfo.exe executed by $(win.eventdata.user).
+      Provides OS version, patch level, and hardware info for target profiling (T1082).
+    </description>
+    <mitre>
+      <id>T1082</id>
+    </mitre>
+    <group>discovery,systeminfo,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100702: hostname enumeration -->
+  <rule id="100702" level="5">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">hostname.exe</field>
+    <description>
+      hostname.exe executed by $(win.eventdata.user) — system enumeration (T1082).
+    </description>
+    <mitre>
+      <id>T1082</id>
+    </mitre>
+    <group>discovery,hostname,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100703: ipconfig — network config discovery -->
+  <rule id="100703" level="7">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">ipconfig.exe</field>
+    <description>
+      ipconfig executed by $(win.eventdata.user).
+      Attackers use ipconfig to identify network layout and pivot targets (T1016).
+    </description>
+    <mitre>
+      <id>T1016</id>
+    </mitre>
+    <group>discovery,ipconfig,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100704: tasklist — process enumeration -->
+  <rule id="100704" level="7">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">tasklist.exe</field>
+    <description>
+      tasklist.exe executed by $(win.eventdata.user).
+      Used to enumerate running processes and identify security tools (T1057).
+    </description>
+    <mitre>
+      <id>T1057</id>
+    </mitre>
+    <group>discovery,tasklist,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100705: net user — account enumeration -->
+  <rule id="100705" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">net.exe|net1.exe</field>
+    <field name="win.eventdata.commandLine">net user|net localgroup|net group|net accounts</field>
+    <description>
+      net user/group enumeration by $(win.eventdata.user).
+      Account and group enumeration reveals target users and admin accounts (T1087.001).
+    </description>
+    <mitre>
+      <id>T1087</id>
+    </mitre>
+    <group>discovery,net_user,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100706: net view / net share — network share discovery -->
+  <rule id="100706" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">net.exe|net1.exe</field>
+    <field name="win.eventdata.commandLine">net view|net share|net use</field>
+    <description>
+      Network share enumeration by $(win.eventdata.user).
+      Discovering shares aids lateral movement and data collection (T1135).
+    </description>
+    <mitre>
+      <id>T1135</id>
+    </mitre>
+    <group>discovery,net_share,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100707: arp -a — ARP table discovery -->
+  <rule id="100707" level="7">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">arp.exe</field>
+    <field name="win.eventdata.commandLine">-a|-g</field>
+    <description>
+      arp -a executed by $(win.eventdata.user) — enumerates local network hosts (T1018).
+    </description>
+    <mitre>
+      <id>T1018</id>
+    </mitre>
+    <group>discovery,arp,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100708: route print — routing table discovery -->
+  <rule id="100708" level="7">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">route.exe</field>
+    <field name="win.eventdata.commandLine">print</field>
+    <description>
+      route print executed by $(win.eventdata.user) — reveals routing table for pivot planning (T1016).
+    </description>
+    <mitre>
+      <id>T1016</id>
+    </mitre>
+    <group>discovery,route,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100709: dir /s or tree — file system discovery -->
+  <rule id="100709" level="7">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">cmd.exe</field>
+    <field name="win.eventdata.commandLine">dir /s|dir /b|tree /f|findstr /s</field>
+    <description>
+      Recursive directory listing by $(win.eventdata.user).
+      Enumerating the file system is used to locate sensitive documents (T1083).
+    </description>
+    <mitre>
+      <id>T1083</id>
+    </mitre>
+    <group>discovery,file_discovery,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100710: Bulk discovery commands in rapid succession (correlation) -->
+  <rule id="100710" level="13" frequency="5" timeframe="120">
+    <if_matched_group>discovery</if_matched_group>
+    <same_field>win.eventdata.user</same_field>
+    <description>
+      5+ discovery commands by $(win.eventdata.user) within 120 seconds.
+      Rapid multi-tool enumeration is characteristic of post-exploitation discovery (T1082, T1087, T1057).
+    </description>
+    <mitre>
+      <id>T1082</id>
+      <id>T1087</id>
+      <id>T1057</id>
+    </mitre>
+    <group>discovery,bulk_enum,correlation,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       LINUX DISCOVERY COMMANDS (via auditd)
+       ======================================================== -->
+
+  <!-- Rule 100720: whoami on Linux -->
+  <rule id="100720" level="7">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">whoami|id</field>
+    <description>
+      whoami/id executed by $(audit.auid) — post-access user context check (T1033).
+    </description>
+    <mitre>
+      <id>T1033</id>
+    </mitre>
+    <group>discovery,whoami,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100721: uname / hostnamectl — system info -->
+  <rule id="100721" level="6">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">uname|hostnamectl|lsb_release|cat /etc/os-release</field>
+    <description>
+      System information command executed by $(audit.auid) — OS fingerprinting (T1082).
+    </description>
+    <mitre>
+      <id>T1082</id>
+    </mitre>
+    <group>discovery,uname,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100722: ps / top — process enumeration -->
+  <rule id="100722" level="6">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">ps</field>
+    <field name="audit.execve.a1">-aux|aux|-ef|-e</field>
+    <description>
+      Full process listing by $(audit.auid) — enumerating processes to identify security tools (T1057).
+    </description>
+    <mitre>
+      <id>T1057</id>
+    </mitre>
+    <group>discovery,ps,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100723: cat /etc/passwd — account enumeration -->
+  <rule id="100723" level="10">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">cat|less|more|head|tail</field>
+    <field name="audit.execve.a1">/etc/passwd|/etc/group|/etc/sudoers</field>
+    <description>
+      /etc/passwd, /etc/group, or /etc/sudoers read by $(audit.auid).
+      These files reveal all local accounts, groups, and privilege configurations (T1087.001).
+    </description>
+    <mitre>
+      <id>T1087</id>
+    </mitre>
+    <group>discovery,account_enum,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100724: ifconfig / ip addr — network config -->
+  <rule id="100724" level="6">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">ifconfig|ip</field>
+    <field name="audit.execve.a1">addr|link|route|neigh</field>
+    <description>
+      Network interface enumeration by $(audit.auid) — identifying network layout (T1016).
+    </description>
+    <mitre>
+      <id>T1016</id>
+    </mitre>
+    <group>discovery,ifconfig,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100725: ss / netstat — listening ports enumeration -->
+  <rule id="100725" level="7">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">ss|netstat</field>
+    <field name="audit.execve.a1">-tlnp|-anp|-tulnp|-an</field>
+    <description>
+      Open port enumeration by $(audit.auid) — mapping services for lateral movement targets (T1049).
+    </description>
+    <mitre>
+      <id>T1049</id>
+    </mitre>
+    <group>discovery,netstat,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100726: find / with sensitive file targets -->
+  <rule id="100726" level="11">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">find</field>
+    <field name="audit.execve.a1">/ -name|-type f.*perm|id_rsa|password|secret|credential|\.key|\.pem|backup</field>
+    <description>
+      Sensitive file search by $(audit.auid) using find command.
+      Searching for keys, credentials, and backups is a common post-exploitation step (T1083, T1552).
+    </description>
+    <mitre>
+      <id>T1083</id>
+      <id>T1552</id>
+    </mitre>
+    <group>discovery,file_search,linux,threat_hunting</group>
+  </rule>
+
+</group>

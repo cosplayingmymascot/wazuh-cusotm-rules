@@ -1,0 +1,388 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 400-persistence.xml
+  Tactic : Persistence
+  MITRE  : T1053 (Scheduled Task/Job), T1547 (Boot Autostart),
+           T1543 (Create/Modify System Process),
+           T1037 (Boot/Logon Init Scripts)
+  IDs    : 100300 – 100399
+  Author : SOC Detection Engineering Lab
+  Notes  : Covers Windows registry run keys, startup folder,
+           scheduled tasks, Windows services, WMI subscriptions,
+           and Linux cron jobs, rc.local, and systemd.
+           Requires Sysmon Event ID 1, 12, 13 on Windows agents.
+           Requires auditd on Linux agents.
+  ============================================================
+-->
+
+<group name="persistence,threat_hunting">
+
+  <!-- ========================================================
+       WINDOWS REGISTRY RUN KEYS
+       MITRE T1547.001
+       Sysmon Event ID 13 = RegistryEvent (Value Set)
+       ======================================================== -->
+
+  <!-- Rule 100300: Registry Run key modification -->
+  <rule id="100300" level="12">
+    <if_group>sysmon_event13</if_group>
+    <field name="win.eventdata.targetObject">
+      HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run|
+      HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run|
+      HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce|
+      HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce
+    </field>
+    <description>
+      Registry Run key modified by $(win.eventdata.user): $(win.eventdata.targetObject).
+      Attackers write to Run keys to execute payloads on every user login (T1547.001).
+    </description>
+    <mitre>
+      <id>T1547</id>
+    </mitre>
+    <group>persistence,registry,run_key,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100301: Run key added via cmd/powershell (high confidence) -->
+  <rule id="100301" level="14">
+    <if_group>sysmon_event13</if_group>
+    <field name="win.eventdata.targetObject">CurrentVersion\\Run</field>
+    <field name="win.eventdata.image">powershell.exe|cmd.exe|reg.exe|wscript.exe|cscript.exe</field>
+    <description>
+      Registry Run key written by scripting engine ($(win.eventdata.image)) for user $(win.eventdata.user).
+      Programmatic modification of Run keys is a high-confidence persistence indicator (T1547.001).
+    </description>
+    <mitre>
+      <id>T1547</id>
+    </mitre>
+    <group>persistence,registry,run_key,scripted,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100302: Winlogon helper modification (Sticky Keys hijack area) -->
+  <rule id="100302" level="14">
+    <if_group>sysmon_event13</if_group>
+    <field name="win.eventdata.targetObject">
+      Winlogon\\Userinit|
+      Winlogon\\Shell|
+      Winlogon\\Notify
+    </field>
+    <description>
+      Winlogon registry key modified ($(win.eventdata.targetObject)).
+      Modification of Winlogon keys is used for persistence and may indicate sticky-key hijacking (T1547.004).
+    </description>
+    <mitre>
+      <id>T1547</id>
+    </mitre>
+    <group>persistence,registry,winlogon,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       STARTUP FOLDER
+       MITRE T1547.001
+       Sysmon Event ID 11 = FileCreate in startup locations
+       ======================================================== -->
+
+  <!-- Rule 100310: File written to user Startup folder -->
+  <rule id="100310" level="12">
+    <if_group>sysmon_event11</if_group>
+    <field name="win.eventdata.targetFilename">
+      \\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\|
+      \\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\
+    </field>
+    <description>
+      File written to Windows Startup folder: $(win.eventdata.targetFilename) by $(win.eventdata.user).
+      Placing files in the Startup folder ensures execution at user logon (T1547.001).
+    </description>
+    <mitre>
+      <id>T1547</id>
+    </mitre>
+    <group>persistence,startup_folder,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100311: File written to All Users Startup folder -->
+  <rule id="100311" level="13">
+    <if_group>sysmon_event11</if_group>
+    <field name="win.eventdata.targetFilename">
+      \\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\
+    </field>
+    <description>
+      File written to All Users Startup folder: $(win.eventdata.targetFilename).
+      Writing to ProgramData\\Startup affects all users on the system (T1547.001).
+    </description>
+    <mitre>
+      <id>T1547</id>
+    </mitre>
+    <group>persistence,startup_folder,allusers,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       SCHEDULED TASKS (Windows)
+       MITRE T1053.005
+       Windows Event ID 4698 = Scheduled task created
+       Windows Event ID 4702 = Scheduled task updated
+       ======================================================== -->
+
+  <!-- Rule 100320: Scheduled task created (Event 4698) -->
+  <rule id="100320" level="11">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4698</field>
+    <description>
+      Scheduled task created by $(win.eventdata.subjectUserName): $(win.eventdata.taskName).
+      Scheduled tasks are used for persistence and lateral execution (T1053.005).
+    </description>
+    <mitre>
+      <id>T1053</id>
+    </mitre>
+    <group>persistence,scheduled_task,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100321: Scheduled task created with suspicious command -->
+  <rule id="100321" level="14">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4698</field>
+    <field name="win.eventdata.taskContent">powershell|cmd|wscript|cscript|mshta|rundll32|regsvr32|base64|http|\\Temp\\|\\AppData\\</field>
+    <description>
+      Scheduled task created with suspicious command by $(win.eventdata.subjectUserName).
+      Persistence via scheduled task executing scripts or payloads (T1053.005).
+    </description>
+    <mitre>
+      <id>T1053</id>
+    </mitre>
+    <group>persistence,scheduled_task,suspicious,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100322: Scheduled task created via schtasks.exe (Sysmon) -->
+  <rule id="100322" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">schtasks.exe</field>
+    <field name="win.eventdata.commandLine">/create|/sc|/tr|/ru SYSTEM|onlogon|onstart</field>
+    <description>
+      schtasks.exe used to create scheduled task by $(win.eventdata.user).
+      Command-line task creation is commonly used in post-exploitation (T1053.005).
+    </description>
+    <mitre>
+      <id>T1053</id>
+    </mitre>
+    <group>persistence,scheduled_task,schtasks,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100323: Scheduled task updated (Event 4702) -->
+  <rule id="100323" level="10">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4702</field>
+    <description>
+      Scheduled task updated by $(win.eventdata.subjectUserName): $(win.eventdata.taskName).
+      Updating existing tasks can be used to hijack legitimate scheduled tasks (T1053.005).
+    </description>
+    <mitre>
+      <id>T1053</id>
+    </mitre>
+    <group>persistence,scheduled_task,updated,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       WINDOWS SERVICES
+       MITRE T1543.003
+       Windows Event ID 7045 = New service installed
+       Windows Event ID 4697 = Service installed (Security log)
+       ======================================================== -->
+
+  <!-- Rule 100330: New Windows service installed (System log) -->
+  <rule id="100330" level="11">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">7045</field>
+    <description>
+      New Windows service installed: $(win.eventdata.serviceName) by $(win.eventdata.accountName).
+      Attackers create services for persistence and SYSTEM-level execution (T1543.003).
+    </description>
+    <mitre>
+      <id>T1543</id>
+    </mitre>
+    <group>persistence,service_install,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100331: Service installed with suspicious binary path -->
+  <rule id="100331" level="14">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">7045</field>
+    <field name="win.eventdata.imageFile">Temp|AppData|Users|\\tmp\\|powershell|cmd|wscript|mshta</field>
+    <description>
+      New service installed pointing to suspicious binary path: $(win.eventdata.imageFile).
+      Services pointing to temp paths or scripting engines are high-confidence implants (T1543.003).
+    </description>
+    <mitre>
+      <id>T1543</id>
+    </mitre>
+    <group>persistence,service_install,suspicious_path,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100332: sc.exe used to create service (Sysmon) -->
+  <rule id="100332" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">sc.exe</field>
+    <field name="win.eventdata.commandLine">create|binpath|start=|obj=</field>
+    <description>
+      sc.exe used to create a Windows service by $(win.eventdata.user).
+      Post-exploitation tool commonly used to install backdoor services (T1543.003).
+    </description>
+    <mitre>
+      <id>T1543</id>
+    </mitre>
+    <group>persistence,service_install,sc_exe,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       WMI PERSISTENCE (Windows)
+       MITRE T1546.003
+       Sysmon Event ID 20 = WmiEventConsumerToFilter
+       Sysmon Event ID 21 = WmiEventConsumer
+       ======================================================== -->
+
+  <!-- Rule 100340: WMI Event Consumer created -->
+  <rule id="100340" level="14">
+    <if_group>sysmon_event20</if_group>
+    <description>
+      WMI Event Consumer binding detected: $(win.eventdata.consumer) → $(win.eventdata.filter).
+      WMI subscriptions persist across reboots without touching the file system (T1546.003).
+    </description>
+    <mitre>
+      <id>T1546</id>
+    </mitre>
+    <group>persistence,wmi,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100341: WMI persistence via PowerShell -->
+  <rule id="100341" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe</field>
+    <field name="win.eventdata.commandLine">New-WMIEvent|Set-WMIInstance|EventFilter|EventConsumer|__EventFilter|CommandLineEventConsumer|ActiveScriptEventConsumer</field>
+    <description>
+      PowerShell WMI persistence commands detected from $(win.eventdata.user).
+      PowerShell can create WMI subscriptions that survive reboots (T1546.003).
+    </description>
+    <mitre>
+      <id>T1546</id>
+    </mitre>
+    <group>persistence,wmi,powershell,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       LINUX PERSISTENCE: CRON JOBS
+       MITRE T1053.003
+       Requires auditd monitoring of /etc/cron* and /var/spool/cron/
+       ======================================================== -->
+
+  <!-- Rule 100350: Crontab modification detected -->
+  <rule id="100350" level="11">
+    <if_group>auditd</if_group>
+    <field name="audit.file.name">/etc/crontab|/etc/cron.d/|/var/spool/cron/|/etc/cron.hourly/|/etc/cron.daily/</field>
+    <field name="audit.syscall">open|write|creat|unlinkat</field>
+    <description>
+      Cron file modified by $(audit.auid): $(audit.file.name).
+      Cron jobs are used to maintain persistence by executing commands on schedule (T1053.003).
+    </description>
+    <mitre>
+      <id>T1053</id>
+    </mitre>
+    <group>persistence,cron,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100351: crontab -e executed by non-root user -->
+  <rule id="100351" level="10">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">crontab</field>
+    <field name="audit.execve.a1">-e|-r|-l</field>
+    <description>
+      crontab command executed by $(audit.auid).
+      Monitor for unexpected cron modifications, especially from interactive sessions (T1053.003).
+    </description>
+    <mitre>
+      <id>T1053</id>
+    </mitre>
+    <group>persistence,cron,linux,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       LINUX PERSISTENCE: rc.local
+       MITRE T1037.004
+       ======================================================== -->
+
+  <!-- Rule 100360: /etc/rc.local modification -->
+  <rule id="100360" level="12">
+    <if_group>auditd</if_group>
+    <field name="audit.file.name">/etc/rc.local|/etc/rc.d/rc.local</field>
+    <field name="audit.syscall">open|write|creat</field>
+    <description>
+      /etc/rc.local modified by $(audit.auid).
+      rc.local is executed at boot and can be used for persistent code execution (T1037.004).
+    </description>
+    <mitre>
+      <id>T1037</id>
+    </mitre>
+    <group>persistence,rc_local,linux,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       LINUX PERSISTENCE: SYSTEMD UNIT FILES
+       MITRE T1543.002
+       ======================================================== -->
+
+  <!-- Rule 100370: New systemd service unit file created -->
+  <rule id="100370" level="12">
+    <if_group>auditd</if_group>
+    <field name="audit.file.name">/etc/systemd/system/|/lib/systemd/system/|/usr/lib/systemd/system/</field>
+    <field name="audit.syscall">creat|open|write</field>
+    <description>
+      New systemd unit file written to system directory by $(audit.auid): $(audit.file.name).
+      Systemd services persist across reboots and run at boot or user login (T1543.002).
+    </description>
+    <mitre>
+      <id>T1543</id>
+    </mitre>
+    <group>persistence,systemd,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100371: systemctl enable — persisting a service -->
+  <rule id="100371" level="11">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">systemctl</field>
+    <field name="audit.execve.a1">enable|start|daemon-reload</field>
+    <description>
+      systemctl enable/start detected from $(audit.auid).
+      Enabling a newly created service confirms persistence setup (T1543.002).
+    </description>
+    <mitre>
+      <id>T1543</id>
+    </mitre>
+    <group>persistence,systemd,linux,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       LINUX PERSISTENCE: .BASHRC / .PROFILE / .BASH_PROFILE
+       MITRE T1546.004
+       ======================================================== -->
+
+  <!-- Rule 100380: Shell profile file modified -->
+  <rule id="100380" level="11">
+    <if_group>auditd</if_group>
+    <field name="audit.file.name">\.bashrc|\.bash_profile|\.profile|\.zshrc|/etc/profile|/etc/bash.bashrc</field>
+    <field name="audit.syscall">open|write|creat</field>
+    <description>
+      Shell profile or initialization file modified by $(audit.auid): $(audit.file.name).
+      Adding commands to shell profiles provides persistence on user login (T1546.004).
+    </description>
+    <mitre>
+      <id>T1546</id>
+    </mitre>
+    <group>persistence,shell_profile,linux,threat_hunting</group>
+  </rule>
+
+</group>

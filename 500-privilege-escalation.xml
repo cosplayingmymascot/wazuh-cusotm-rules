@@ -1,0 +1,275 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 500-privilege-escalation.xml
+  Tactic : Privilege Escalation
+  MITRE  : T1548 (Abuse Elevation Control - sudo/UAC),
+           T1134 (Access Token Manipulation),
+           T1078 (Valid Accounts),
+           T1098 (Account Manipulation)
+  IDs    : 100400 – 100499
+  Author : SOC Detection Engineering Lab
+  Notes  : Covers sudo abuse, new admin account creation,
+           user added to admin groups, UAC bypass indicators,
+           token manipulation, and Linux SUID/SGID abuse.
+  ============================================================
+-->
+
+<group name="privilege_escalation,threat_hunting">
+
+  <!-- ========================================================
+       LINUX: SUDO ABUSE
+       MITRE T1548.003
+       ======================================================== -->
+
+  <!-- Rule 100400: sudo command executed -->
+  <rule id="100400" level="6">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">sudo</field>
+    <description>
+      sudo executed by $(audit.auid).
+      Baseline sudo usage — review for unexpected elevation (T1548.003).
+    </description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,sudo,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100401: sudo to root shell -->
+  <rule id="100401" level="13">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">sudo</field>
+    <field name="audit.execve.a1">-i|-s|su|bash|sh|/bin/bash|/bin/sh</field>
+    <description>
+      sudo used to spawn a root shell by $(audit.auid).
+      Spawning a root shell via sudo is a common privilege escalation step (T1548.003).
+    </description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,sudo,root_shell,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100402: sudo failure (wrong password or not in sudoers) -->
+  <rule id="100402" level="10">
+    <if_group>syslog</if_group>
+    <match>sudo.*authentication failure|sudo.*NOT in sudoers|sudo.*command not allowed</match>
+    <description>
+      sudo authentication failure or unauthorized sudo attempt.
+      Repeated failures indicate privilege escalation probing (T1548.003).
+    </description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,sudo,failure,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100403: Repeated sudo failures — 5 in 60s -->
+  <rule id="100403" level="13" frequency="5" timeframe="60">
+    <if_matched_sid>100402</if_matched_sid>
+    <same_source_user/>
+    <description>
+      5+ sudo failures from same user in 60s.
+      Persistent unauthorized elevation attempts (T1548.003).
+    </description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,sudo,brute_force,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100404: /etc/sudoers modified -->
+  <rule id="100404" level="14">
+    <if_group>auditd</if_group>
+    <field name="audit.file.name">/etc/sudoers|/etc/sudoers.d/</field>
+    <field name="audit.syscall">open|write|creat</field>
+    <description>
+      /etc/sudoers file modified by $(audit.auid).
+      Adding NOPASSWD entries or new sudo rules grants unauthorized privilege escalation (T1548.003).
+    </description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,sudoers_edit,linux,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       LINUX: SUID / SGID ABUSE
+       MITRE T1548.001
+       ======================================================== -->
+
+  <!-- Rule 100410: SUID binary found or chmod +s executed -->
+  <rule id="100410" level="13">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">chmod</field>
+    <field name="audit.execve.a1">u\+s|g\+s|4755|4777|2755</field>
+    <description>
+      SUID/SGID bit set by $(audit.auid): $(audit.execve.a2).
+      Setting SUID on a binary (especially a shell) creates a persistent privilege escalation path (T1548.001).
+    </description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,suid,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100411: SUID binary executed with euid=0 -->
+  <rule id="100411" level="13">
+    <if_group>auditd</if_group>
+    <field name="audit.euid">0</field>
+    <field name="audit.uid">!0</field>
+    <field name="audit.syscall">execve</field>
+    <description>
+      Process executed with effective UID 0 by non-root user $(audit.auid).
+      Indicates SUID binary or setuid exploitation (T1548.001).
+    </description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,suid_exec,linux,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       WINDOWS: NEW ADMIN ACCOUNT CREATED
+       MITRE T1136, T1078
+       Windows Event ID 4720 = User account created
+       Windows Event ID 4728 = User added to global security group
+       Windows Event ID 4732 = User added to local group
+       ======================================================== -->
+
+  <!-- Rule 100420: New local user account created -->
+  <rule id="100420" level="10">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4720</field>
+    <description>
+      New user account created: $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName).
+      Attacker-created accounts are a persistence and privilege escalation mechanism (T1136.001).
+    </description>
+    <mitre>
+      <id>T1136</id>
+    </mitre>
+    <group>privilege_escalation,new_account,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100421: User added to local Administrators group -->
+  <rule id="100421" level="14">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4732</field>
+    <field name="win.eventdata.targetUserName">Administrators|Administrateurs|Administratoren</field>
+    <description>
+      CRITICAL: User $(win.eventdata.memberName) added to local Administrators group by $(win.eventdata.subjectUserName).
+      Direct indicator of privilege escalation (T1098.002).
+    </description>
+    <mitre>
+      <id>T1098</id>
+      <id>T1078</id>
+    </mitre>
+    <group>privilege_escalation,admin_group,windows,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100422: User added to Domain Admins group -->
+  <rule id="100422" level="15">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4728</field>
+    <field name="win.eventdata.targetUserName">Domain Admins|Enterprise Admins|Schema Admins</field>
+    <description>
+      CRITICAL: User added to privileged domain group: $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName).
+      Domain group membership changes can grant full domain control (T1098.002).
+    </description>
+    <mitre>
+      <id>T1098</id>
+    </mitre>
+    <group>privilege_escalation,domain_admin,windows,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100423: Account created then immediately added to admins (correlation) -->
+  <rule id="100423" level="15" timeframe="300">
+    <if_matched_sid>100420</if_matched_sid>
+    <if_matched_sid>100421</if_matched_sid>
+    <same_field>win.eventdata.targetUserName</same_field>
+    <description>
+      CRITICAL: New account created and immediately added to Administrators within 5 minutes.
+      Classic attacker technique to establish persistent admin access (T1136.001, T1098.002).
+    </description>
+    <mitre>
+      <id>T1136</id>
+      <id>T1098</id>
+    </mitre>
+    <group>privilege_escalation,new_admin,correlation,critical,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       WINDOWS: TOKEN MANIPULATION
+       MITRE T1134
+       ======================================================== -->
+
+  <!-- Rule 100430: SeDebugPrivilege assigned -->
+  <rule id="100430" level="13">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4703</field>
+    <field name="win.eventdata.enabledPrivilegeList">SeDebugPrivilege</field>
+    <description>
+      SeDebugPrivilege assigned to $(win.eventdata.targetUserName).
+      SeDebugPrivilege allows reading memory of other processes and is required for Mimikatz (T1134.001).
+    </description>
+    <mitre>
+      <id>T1134</id>
+    </mitre>
+    <group>privilege_escalation,token,sedebug,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100431: Process token impersonation via Sysmon -->
+  <rule id="100431" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|cmd.exe|mimikatz.exe</field>
+    <field name="win.eventdata.commandLine">ImpersonateLoggedOnUser|DuplicateTokenEx|CreateProcessWithToken|runas|token|impersonat</field>
+    <description>
+      Token manipulation command detected from $(win.eventdata.user).
+      Token impersonation allows running processes under a different user's context (T1134).
+    </description>
+    <mitre>
+      <id>T1134</id>
+    </mitre>
+    <group>privilege_escalation,token,impersonation,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       WINDOWS: UAC BYPASS
+       MITRE T1548.002
+       ======================================================== -->
+
+  <!-- Rule 100440: Known UAC bypass process patterns -->
+  <rule id="100440" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">eventvwr.exe|fodhelper.exe|sdclt.exe|diskcleanup.exe|wsreset.exe|computerdefaults.exe|slui.exe</field>
+    <field name="win.eventdata.commandLine">cmd|powershell|wscript|mshta|/c |reg</field>
+    <description>
+      UAC bypass via auto-elevating binary ($(win.eventdata.image)) detected from $(win.eventdata.user).
+      These binaries auto-elevate and can be hijacked to run code as admin (T1548.002).
+    </description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,uac_bypass,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100441: Registry-based UAC bypass (mock trusted directory) -->
+  <rule id="100441" level="14">
+    <if_group>sysmon_event13</if_group>
+    <field name="win.eventdata.targetObject">Classes\\mscfile|Classes\\ms-settings|SOFTWARE\\Classes\\exefile</field>
+    <description>
+      Registry key associated with UAC bypass modified: $(win.eventdata.targetObject).
+      Hijacking COM object registry keys is used to bypass UAC and elevate privileges (T1548.002).
+    </description>
+    <mitre>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,uac_bypass,registry,windows,threat_hunting</group>
+  </rule>
+
+</group>

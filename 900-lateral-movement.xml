@@ -1,0 +1,134 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 900-lateral-movement.xml
+  Tactic : Lateral Movement
+  MITRE  : T1021 (Remote Services), T1570 (Lateral Tool Transfer)
+  IDs    : 100800 – 100899
+  Author : SOC Detection Engineering Lab
+  ============================================================
+-->
+
+<group name="lateral_movement,threat_hunting">
+
+  <!-- Rule 100800: PsExec executed (Sysmon) -->
+  <rule id="100800" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">PsExec.exe|PsExec64.exe|psexec.exe</field>
+    <description>
+      PsExec executed by $(win.eventdata.user) targeting $(win.eventdata.commandLine).
+      PsExec is the primary tool for remote execution and lateral movement (T1021.002, T1570).
+    </description>
+    <mitre>
+      <id>T1021</id>
+      <id>T1570</id>
+    </mitre>
+    <group>lateral_movement,psexec,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100801: PsExec service installed remotely (Event 7045) -->
+  <rule id="100801" level="14">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">7045</field>
+    <field name="win.eventdata.serviceName">PSEXESVC|psexesvc</field>
+    <description>
+      PsExec service (PSEXESVC) installed on $(win.system.computer).
+      The PsExec service is created on the remote target during lateral movement (T1021.002).
+    </description>
+    <mitre>
+      <id>T1021</id>
+    </mitre>
+    <group>lateral_movement,psexec,remote_service,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100802: SMB lateral movement indicators -->
+  <rule id="100802" level="12">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4624</field>
+    <field name="win.eventdata.logonType">3</field>
+    <field name="win.eventdata.logonProcessName">NtLmSsp|Kerberos</field>
+    <description>
+      SMB network logon (Type 3) from $(win.eventdata.ipAddress) as $(win.eventdata.targetUserName).
+      SMB authentication is used for pass-the-hash and lateral movement (T1021.002).
+    </description>
+    <mitre>
+      <id>T1021</id>
+    </mitre>
+    <group>lateral_movement,smb,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100803: RDP lateral movement from unusual source -->
+  <rule id="100803" level="12">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4624</field>
+    <field name="win.eventdata.logonType">10</field>
+    <description>
+      RDP (Type 10) login from $(win.eventdata.ipAddress) as $(win.eventdata.targetUserName).
+      RDP is commonly used to move laterally within a network (T1021.001).
+    </description>
+    <mitre>
+      <id>T1021</id>
+    </mitre>
+    <group>lateral_movement,rdp,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100804: WinRM lateral movement -->
+  <rule id="100804" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">wsmprovhost.exe</field>
+    <description>
+      wsmprovhost.exe spawned — WinRM remote session initiated on $(win.system.computer).
+      WinRM-based lateral movement using Invoke-Command or Enter-PSSession (T1021.006).
+    </description>
+    <mitre>
+      <id>T1021</id>
+    </mitre>
+    <group>lateral_movement,winrm,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100805: SSH used for lateral movement from compromised Linux host -->
+  <rule id="100805" level="11">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">ssh</field>
+    <field name="audit.execve.a1">-o StrictHostKeyChecking=no|-i |-L |-R |-D |root@|admin@</field>
+    <description>
+      SSH with non-interactive or tunneling flags used by $(audit.auid).
+      SSH lateral movement often uses key-based auth with strict host checking disabled (T1021.004).
+    </description>
+    <mitre>
+      <id>T1021</id>
+    </mitre>
+    <group>lateral_movement,ssh,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100806: Remote PowerShell session opened -->
+  <rule id="100806" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe</field>
+    <field name="win.eventdata.commandLine">New-PSSession|Enter-PSSession|Invoke-Command.*-ComputerName|Invoke-Command.*-Session</field>
+    <description>
+      Remote PowerShell session initiated by $(win.eventdata.user).
+      Remote PowerShell is a built-in lateral movement method (T1021.006, T1059.001).
+    </description>
+    <mitre>
+      <id>T1021</id>
+      <id>T1059</id>
+    </mitre>
+    <group>lateral_movement,powershell_remote,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100807: Tool copy via SMB to remote host -->
+  <rule id="100807" level="13">
+    <if_group>sysmon_event11</if_group>
+    <field name="win.eventdata.targetFilename">\\\\.*\\ADMIN\$|\\\\.*\\C\$|\\\\.*\\IPC\$</field>
+    <description>
+      File written to remote administrative share: $(win.eventdata.targetFilename) by $(win.eventdata.user).
+      Copying tools to ADMIN$ or C$ is used to stage payloads for remote execution (T1570).
+    </description>
+    <mitre>
+      <id>T1570</id>
+    </mitre>
+    <group>lateral_movement,smb_copy,windows,threat_hunting</group>
+  </rule>
+
+</group>

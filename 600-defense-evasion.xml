@@ -1,0 +1,222 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 600-defense-evasion.xml
+  Tactic : Defense Evasion
+  MITRE  : T1070 (Indicator Removal), T1027 (Obfuscation),
+           T1562 (Impair Defenses)
+  IDs    : 100500 – 100599
+  Author : SOC Detection Engineering Lab
+  ============================================================
+-->
+
+<group name="defense_evasion,threat_hunting">
+
+  <!-- ========================================================
+       LOG CLEARING
+       T1070.001
+       ======================================================== -->
+
+  <!-- Rule 100500: Windows Security log cleared (Event 1102) -->
+  <rule id="100500" level="14">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">1102</field>
+    <description>
+      Windows Security event log cleared by $(win.eventdata.subjectUserName).
+      Log clearing is used to remove evidence of malicious activity (T1070.001).
+    </description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+    <group>defense_evasion,log_clearing,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100501: Windows System log cleared (Event 104) -->
+  <rule id="100501" level="14">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">104</field>
+    <description>
+      Windows System event log cleared by $(win.eventdata.subjectUserName).
+      Clearing logs removes forensic evidence (T1070.001).
+    </description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+    <group>defense_evasion,log_clearing,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100502: wevtutil used to clear logs -->
+  <rule id="100502" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">wevtutil.exe</field>
+    <field name="win.eventdata.commandLine">cl |clear-log|/c </field>
+    <description>
+      wevtutil.exe used to clear event logs by $(win.eventdata.user).
+      wevtutil cl is the standard CLI method for clearing Windows event logs (T1070.001).
+    </description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+    <group>defense_evasion,log_clearing,wevtutil,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100503: Linux log files cleared or zeroed -->
+  <rule id="100503" level="13">
+    <if_group>auditd</if_group>
+    <field name="audit.file.name">/var/log/auth.log|/var/log/syslog|/var/log/secure|/var/log/messages|/var/log/wtmp|/var/log/btmp|/var/log/lastlog</field>
+    <field name="audit.syscall">open|truncate|ftruncate|unlinkat</field>
+    <description>
+      Linux log file modified or truncated by $(audit.auid): $(audit.file.name).
+      Zeroing or deleting auth/syslog files is used to erase intrusion tracks (T1070.002).
+    </description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+    <group>defense_evasion,log_clearing,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100504: history file cleared on Linux -->
+  <rule id="100504" level="11">
+    <if_group>auditd</if_group>
+    <field name="audit.file.name">\.bash_history|\.zsh_history|\.sh_history</field>
+    <field name="audit.syscall">open|truncate|unlinkat</field>
+    <description>
+      Shell history file cleared or deleted by $(audit.auid).
+      Clearing history removes evidence of commands run during compromise (T1070.003).
+    </description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+    <group>defense_evasion,history_clear,linux,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       SECURITY TOOL DISABLEMENT
+       T1562
+       ======================================================== -->
+
+  <!-- Rule 100510: Windows Defender disabled via PowerShell -->
+  <rule id="100510" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe</field>
+    <field name="win.eventdata.commandLine">Set-MpPreference -DisableRealtimeMonitoring|DisableAntiSpyware|DisableAntivirus|Add-MpPreference -ExclusionPath</field>
+    <description>
+      Windows Defender disabled or exclusion added via PowerShell by $(win.eventdata.user).
+      Disabling AV is a standard pre-deployment step for malware (T1562.001).
+    </description>
+    <mitre>
+      <id>T1562</id>
+    </mitre>
+    <group>defense_evasion,av_disable,defender,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100511: Windows Defender disabled via Registry -->
+  <rule id="100511" level="14">
+    <if_group>sysmon_event13</if_group>
+    <field name="win.eventdata.targetObject">Windows Defender\\DisableAntiSpyware|Windows Defender\\DisableRealtimeMonitoring|Windows Defender\\DisableAntiVirus</field>
+    <description>
+      Windows Defender disabled via registry key modification: $(win.eventdata.targetObject).
+      Registry-based AV disablement is used to evade detection (T1562.001).
+    </description>
+    <mitre>
+      <id>T1562</id>
+    </mitre>
+    <group>defense_evasion,av_disable,registry,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100512: Windows Firewall disabled via netsh -->
+  <rule id="100512" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">netsh.exe</field>
+    <field name="win.eventdata.commandLine">advfirewall set.*off|firewall set opmode disable</field>
+    <description>
+      Windows Firewall disabled via netsh by $(win.eventdata.user).
+      Disabling the firewall removes a defense layer for C2 communication (T1562.004).
+    </description>
+    <mitre>
+      <id>T1562</id>
+    </mitre>
+    <group>defense_evasion,firewall_disable,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100513: Security service stopped (Wazuh, AV, EDR) -->
+  <rule id="100513" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">sc.exe|net.exe|taskkill.exe</field>
+    <field name="win.eventdata.commandLine">stop.*wazuh|stop.*ossec|stop.*crowdstrike|stop.*carbon|stop.*sentinel|stop.*cylance|stop.*mssense|/f.*mssense|/im.*ossec</field>
+    <description>
+      Security/EDR service termination attempt by $(win.eventdata.user).
+      Killing security tools is a common pre-ransomware or post-compromise step (T1562.001).
+    </description>
+    <mitre>
+      <id>T1562</id>
+    </mitre>
+    <group>defense_evasion,security_kill,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100514: Linux security service stopped -->
+  <rule id="100514" level="13">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">systemctl|service</field>
+    <field name="audit.execve.a1">stop|disable</field>
+    <field name="audit.execve.a2">wazuh|ossec|auditd|apparmor|fail2ban|clamav|rkhunter</field>
+    <description>
+      Linux security service stopped or disabled by $(audit.auid): $(audit.execve.a2).
+      Disabling security tools on Linux clears the way for undetected activity (T1562.001).
+    </description>
+    <mitre>
+      <id>T1562</id>
+    </mitre>
+    <group>defense_evasion,security_kill,linux,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       OBFUSCATION AND ENCODING
+       T1027
+       ======================================================== -->
+
+  <!-- Rule 100520: Base64 encoded string in PowerShell commandline -->
+  <rule id="100520" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe|cmd.exe</field>
+    <field name="win.eventdata.commandLine">TVqQ|SUVY|aWV4|cG93|JAB|SW52|FromBase64String|[Convert]::From</field>
+    <description>
+      Base64 encoded payload detected in command line by $(win.eventdata.user).
+      Base64 in command lines often conceals malicious scripts or payloads (T1027).
+    </description>
+    <mitre>
+      <id>T1027</id>
+    </mitre>
+    <group>defense_evasion,obfuscation,base64,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100521: PowerShell script block obfuscation indicators -->
+  <rule id="100521" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine">`|\$env:|[cHaR]|[sTring]|[sYstEm]|\+\s*['"]\w|\.replace\(</field>
+    <description>
+      PowerShell obfuscation pattern detected (backtick, char casting, or string replace).
+      Obfuscation is used to bypass signature-based detection (T1027).
+    </description>
+    <mitre>
+      <id>T1027</id>
+    </mitre>
+    <group>defense_evasion,obfuscation,powershell,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100522: Timestomping — file timestamps modified -->
+  <rule id="100522" level="12">
+    <if_group>sysmon_event2</if_group>
+    <description>
+      Sysmon: File creation time modification detected (timestomping) by $(win.eventdata.image).
+      Timestomping is used to make malicious files appear to predate the intrusion (T1070.006).
+    </description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+    <group>defense_evasion,timestomping,windows,threat_hunting</group>
+  </rule>
+
+</group>

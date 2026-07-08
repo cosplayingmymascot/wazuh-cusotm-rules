@@ -1,0 +1,358 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 1500-correlation.xml
+  Tactic : Multi-Stage Attack Correlation
+  MITRE  : Multiple chained TTPs
+  IDs    : 101400 – 101499
+  Author : SOC Detection Engineering Lab
+  Notes  : These rules fire on SEQUENCES of events, not
+           individual alerts. They combine earlier rules
+           to produce high-confidence, low-noise detections.
+           Requires frequency/timeframe/if_matched_sid support
+           in your Wazuh version (4.x+).
+
+           Attack chains detected here:
+           1. Recon → Brute Force → Success
+           2. Brute Force → Lateral Movement
+           3. PowerShell Download → Execution → Persistence
+           4. Discovery Burst → Credential Dump
+           5. Ransomware chain (Shadow Delete → Mass Encrypt)
+           6. Nmap → Login → Privilege Escalation
+           7. Defense Evasion → Malware Drop → C2
+           8. Suricata Exploit → Windows Alert Correlation
+           9. New Account → Admin Group → Immediate Login
+          10. Exfiltration after Data Collection
+  ============================================================
+-->
+
+<group name="correlation,multi_stage,threat_hunting">
+
+  <!-- ========================================================
+       CHAIN 1: Recon → Brute Force → Successful Login
+       High confidence: Attacker scanned, then attacked, then got in.
+       ======================================================== -->
+
+  <!-- Rule 101400: Recon followed by brute force from same IP -->
+  <rule id="101400" level="14" timeframe="600">
+    <if_matched_sid>100001,100000,100007</if_matched_sid>
+    <if_matched_sid>100101,100111,100131</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      Recon scan followed by brute force from same IP $(srcip) within 10 minutes.
+      Classic attack pattern: discover the host, then attack it (T1046 → T1110).
+    </description>
+    <mitre>
+      <id>T1046</id>
+      <id>T1110</id>
+    </mitre>
+    <group>correlation,recon_to_bruteforce,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101401: Brute force followed by successful SSH login -->
+  <rule id="101401" level="15" timeframe="300">
+    <if_matched_sid>100101</if_matched_sid>
+    <if_sid>5715</if_sid>
+    <same_source_ip/>
+    <description>
+      CRITICAL: SSH brute force from $(srcip) followed by successful login within 5 minutes.
+      Brute force succeeded — attacker now has authenticated shell access (T1110 → T1078).
+    </description>
+    <mitre>
+      <id>T1110</id>
+      <id>T1078</id>
+    </mitre>
+    <group>correlation,bruteforce_success,ssh,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101402: Brute force followed by successful RDP login -->
+  <rule id="101402" level="15" timeframe="300">
+    <if_matched_sid>100111</if_matched_sid>
+    <if_matched_sid>100803</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      CRITICAL: RDP brute force from $(srcip) followed by successful RDP session within 5 minutes.
+      Attacker gained Windows desktop access after brute force (T1110 → T1021.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+      <id>T1021</id>
+    </mitre>
+    <group>correlation,bruteforce_success,rdp,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CHAIN 2: Initial Access → Discovery → Lateral Movement
+       ======================================================== -->
+
+  <!-- Rule 101410: Login success followed by discovery burst -->
+  <rule id="101410" level="14" timeframe="600">
+    <if_matched_sid>100103,101401,101402</if_matched_sid>
+    <if_matched_group>discovery</if_matched_group>
+    <same_field>win.eventdata.user,audit.auid</same_field>
+    <description>
+      Successful login followed by rapid discovery commands within 10 minutes.
+      Post-access enumeration pattern: attacker is mapping the environment (T1078 → T1082/T1087).
+    </description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1082</id>
+      <id>T1087</id>
+    </mitre>
+    <group>correlation,access_to_discovery,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101411: Discovery followed by lateral movement tools -->
+  <rule id="101411" level="15" timeframe="900">
+    <if_matched_group>discovery</if_matched_group>
+    <if_matched_sid>100800,100801,100802,100806</if_matched_sid>
+    <description>
+      CRITICAL: Discovery commands followed by lateral movement within 15 minutes.
+      Attacker enumerated the environment and is now moving laterally (T1082 → T1021).
+    </description>
+    <mitre>
+      <id>T1082</id>
+      <id>T1021</id>
+    </mitre>
+    <group>correlation,discovery_to_lateral,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CHAIN 3: PowerShell Download → Execution → Persistence
+       ======================================================== -->
+
+  <!-- Rule 101420: PowerShell download cradle then persistence within 10 min -->
+  <rule id="101420" level="15" timeframe="600">
+    <if_matched_sid>100202</if_matched_sid>
+    <if_matched_sid>100300,100310,100320,100330,100340</if_matched_sid>
+    <same_field>win.eventdata.user</same_field>
+    <description>
+      CRITICAL: PowerShell download cradle followed by persistence mechanism within 10 minutes.
+      Attacker downloaded and is now persisting a payload (T1059.001 → T1547/T1053/T1543).
+    </description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1547</id>
+      <id>T1053</id>
+    </mitre>
+    <group>correlation,download_to_persist,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101421: Encoded PowerShell followed by defense evasion -->
+  <rule id="101421" level="14" timeframe="300">
+    <if_matched_sid>100201</if_matched_sid>
+    <if_matched_sid>100510,100511,100512</if_matched_sid>
+    <same_field>win.eventdata.user</same_field>
+    <description>
+      Encoded PowerShell followed by AV/firewall disablement within 5 minutes.
+      Classic payload delivery pattern: execute obfuscated command, then disable defenses (T1027 → T1562).
+    </description>
+    <mitre>
+      <id>T1027</id>
+      <id>T1562</id>
+    </mitre>
+    <group>correlation,encoded_ps_to_evasion,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CHAIN 4: Discovery Burst → Credential Dump
+       ======================================================== -->
+
+  <!-- Rule 101430: Discovery commands followed by credential dumping -->
+  <rule id="101430" level="15" timeframe="600">
+    <if_matched_sid>100710</if_matched_sid>
+    <if_matched_sid>100600,100601,100602,100603,100604,100607</if_matched_sid>
+    <description>
+      CRITICAL: Rapid discovery followed by credential dumping within 10 minutes.
+      Attacker mapped the environment then moved to credential theft (T1082 → T1003).
+    </description>
+    <mitre>
+      <id>T1082</id>
+      <id>T1003</id>
+    </mitre>
+    <group>correlation,discovery_to_creds,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CHAIN 5: RANSOMWARE KILL CHAIN
+       Shadow Delete → AV Disable → Mass File Encryption
+       ======================================================== -->
+
+  <!-- Rule 101440: AV disabled followed by shadow deletion — pre-ransomware -->
+  <rule id="101440" level="15" timeframe="300">
+    <if_matched_sid>100510,100511</if_matched_sid>
+    <if_matched_sid>101102,101103</if_matched_sid>
+    <same_field>win.eventdata.user</same_field>
+    <description>
+      CRITICAL PRE-RANSOMWARE: AV disabled and shadow copies deleted within 5 minutes.
+      This two-step sequence immediately precedes ransomware encryption (T1562 → T1490).
+    </description>
+    <mitre>
+      <id>T1562</id>
+      <id>T1490</id>
+    </mitre>
+    <group>correlation,pre_ransomware,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101441: Shadow deletion followed by mass file modification — ACTIVE RANSOMWARE -->
+  <rule id="101441" level="15" timeframe="120">
+    <if_matched_sid>101102,101103,101104,101105</if_matched_sid>
+    <if_matched_sid>101100,101101</if_matched_sid>
+    <description>
+      CRITICAL ACTIVE RANSOMWARE: Shadow copy deletion followed by mass file modification.
+      Ransomware is actively encrypting the system — ISOLATE IMMEDIATELY (T1490 → T1486).
+    </description>
+    <mitre>
+      <id>T1490</id>
+      <id>T1486</id>
+    </mitre>
+    <group>correlation,active_ransomware,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CHAIN 6: Nmap Scan → SSH Login → Privilege Escalation
+       The full kill chain for a targeted Linux intrusion.
+       ======================================================== -->
+
+  <!-- Rule 101450: Nmap → successful SSH → privilege escalation -->
+  <rule id="101450" level="15" timeframe="1800">
+    <if_matched_sid>100001,100010</if_matched_sid>
+    <if_matched_sid>100103,101401</if_matched_sid>
+    <if_matched_sid>100401,100421,100422</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      CRITICAL: Full intrusion chain — Nmap scan → SSH access → privilege escalation within 30 minutes.
+      This sequence matches the complete pattern of a targeted Linux intrusion (T1046 → T1078 → T1548).
+    </description>
+    <mitre>
+      <id>T1046</id>
+      <id>T1078</id>
+      <id>T1548</id>
+    </mitre>
+    <group>correlation,full_intrusion_chain,linux,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CHAIN 7: Defense Evasion → Malware Drop → C2
+       ======================================================== -->
+
+  <!-- Rule 101460: Log clearing followed by malware execution -->
+  <rule id="101460" level="15" timeframe="600">
+    <if_matched_sid>100500,100501,100502,100503</if_matched_sid>
+    <if_matched_sid>101200,101201,101210,101240</if_matched_sid>
+    <description>
+      CRITICAL: Log clearing followed by malware detection within 10 minutes.
+      Attacker cleared logs to cover tracks, then deployed malware (T1070 → T1204).
+    </description>
+    <mitre>
+      <id>T1070</id>
+      <id>T1204</id>
+    </mitre>
+    <group>correlation,evasion_to_malware,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101461: Malware detected followed by C2 communication -->
+  <rule id="101461" level="15" timeframe="900">
+    <if_matched_sid>101200,101210,101240</if_matched_sid>
+    <if_matched_sid>101330,101331</if_matched_sid>
+    <description>
+      CRITICAL: Malware detected followed by C2 beacon traffic within 15 minutes.
+      Active malware with live C2 connection — attacker has control of the host (T1204 → T1071).
+    </description>
+    <mitre>
+      <id>T1204</id>
+      <id>T1071</id>
+    </mitre>
+    <group>correlation,malware_to_c2,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CHAIN 8: Suricata Exploit → Windows Security Event
+       ======================================================== -->
+
+  <!-- Rule 101470: Suricata exploit alert followed by Windows login from attacker IP -->
+  <rule id="101470" level="15" timeframe="600">
+    <if_matched_sid>101320,101321,101322</if_matched_sid>
+    <if_matched_sid>100802,100803,100804</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      CRITICAL: Suricata exploit attempt from $(srcip) followed by successful network login.
+      Exploit may have succeeded — attacker authenticated after exploit (T1190 → T1021).
+    </description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1021</id>
+    </mitre>
+    <group>correlation,exploit_to_login,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CHAIN 9: New Account → Admin Group → Immediate Login
+       Attacker creates backdoor admin account.
+       ======================================================== -->
+
+  <!-- Rule 101480: New account added to admins and immediately used -->
+  <rule id="101480" level="15" timeframe="600">
+    <if_matched_sid>100420</if_matched_sid>
+    <if_matched_sid>100421,100422</if_matched_sid>
+    <if_matched_sid>100803,100802</if_matched_sid>
+    <same_field>win.eventdata.targetUserName</same_field>
+    <description>
+      CRITICAL BACKDOOR: New account created → added to admins → immediately logged in, all within 10 minutes.
+      Classic attacker backdoor account creation pattern (T1136 → T1098 → T1078).
+    </description>
+    <mitre>
+      <id>T1136</id>
+      <id>T1098</id>
+      <id>T1078</id>
+    </mitre>
+    <group>correlation,backdoor_account,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CHAIN 10: Collection → Exfiltration
+       Data staged then sent out.
+       ======================================================== -->
+
+  <!-- Rule 101490: Archive creation followed by outbound transfer -->
+  <rule id="101490" level="14" timeframe="600">
+    <if_matched_sid>100900,100901</if_matched_sid>
+    <if_matched_sid>101000,101001,101002,101005</if_matched_sid>
+    <same_field>win.eventdata.user,audit.auid</same_field>
+    <description>
+      Data archive created then uploaded/transferred within 10 minutes.
+      Stage-and-exfiltrate pattern: data compressed then sent to external host (T1560 → T1041/T1048).
+    </description>
+    <mitre>
+      <id>T1560</id>
+      <id>T1041</id>
+      <id>T1048</id>
+    </mitre>
+    <group>correlation,collection_to_exfil,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101491: Bulk document access followed by outbound transfer -->
+  <rule id="101491" level="15" timeframe="900">
+    <if_matched_sid>100903</if_matched_sid>
+    <if_matched_sid>101000,101001,101002,101003,101005</if_matched_sid>
+    <description>
+      CRITICAL: Bulk document access followed by exfiltration within 15 minutes.
+      Automated data theft pattern — large volume of files collected and sent externally (T1119 → T1048).
+    </description>
+    <mitre>
+      <id>T1119</id>
+      <id>T1048</id>
+    </mitre>
+    <group>correlation,bulk_exfil,critical,threat_hunting</group>
+  </rule>
+
+</group>

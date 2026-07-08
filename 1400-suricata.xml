@@ -1,0 +1,288 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 1400-suricata.xml
+  Tactic : Network-Based Detection (IDS Correlation)
+  MITRE  : Multiple — mapped per rule
+  IDs    : 101300 – 101399
+  Author : SOC Detection Engineering Lab
+  Notes  : All rules in this file rely on Suricata alerts
+           parsed by Wazuh's built-in Suricata decoder.
+           Parent group: suricata_alert
+           Key fields  : alert.signature, alert.category,
+                         alert.severity, srcip, dstip,
+                         alert.action (allowed/blocked)
+           Suricata severity: 1=High, 2=Medium, 3=Low
+  ============================================================
+-->
+
+<group name="suricata,network,threat_hunting">
+
+  <!-- ========================================================
+       BASELINE SEVERITY PROMOTION
+       Promote Suricata severities to meaningful Wazuh levels.
+       ======================================================== -->
+
+  <!-- Rule 101300: Suricata severity 1 (High) -->
+  <rule id="101300" level="12">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.severity">1</field>
+    <description>
+      Suricata HIGH severity alert: $(alert.signature) from $(srcip) → $(dstip).
+      Category: $(alert.category). Investigate immediately.
+    </description>
+    <group>suricata,high_severity,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101301: Suricata severity 2 (Medium) -->
+  <rule id="101301" level="8">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.severity">2</field>
+    <description>
+      Suricata MEDIUM severity alert: $(alert.signature) from $(srcip) → $(dstip).
+    </description>
+    <group>suricata,medium_severity,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       WEB ATTACKS
+       ======================================================== -->
+
+  <!-- Rule 101310: SQL Injection detected -->
+  <rule id="101310" level="13">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET WEB_SERVER.*SQL|SQL Injection|UNION SELECT|sqlmap|blind sql|boolean sql</field>
+    <description>
+      Suricata: SQL Injection attempt from $(srcip) → $(dstip).
+      SQL injection is used to extract databases or achieve RCE (T1190).
+    </description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>suricata,web_attack,sqli,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101311: XSS attempt detected -->
+  <rule id="101311" level="11">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET WEB_SERVER.*XSS|Cross-Site Scripting|script alert|onerror=|onload=</field>
+    <description>
+      Suricata: Cross-Site Scripting (XSS) attempt from $(srcip).
+      XSS can be used to steal session tokens or redirect users (T1190).
+    </description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>suricata,web_attack,xss,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101312: Path traversal / LFI / RFI detected -->
+  <rule id="101312" level="13">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET WEB_SERVER.*Traversal|Path Traversal|LFI|RFI|Local File Inclusion|Remote File Inclusion|\.\./\.\.|%2e%2e</field>
+    <description>
+      Suricata: Directory traversal or file inclusion attack from $(srcip).
+      LFI/RFI can expose config files or execute remote payloads (T1190).
+    </description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>suricata,web_attack,lfi_rfi,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101313: Command injection / RCE attempt -->
+  <rule id="101313" level="14">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET WEB_SERVER.*cmd=|ET WEB_SERVER.*exec\(|Command Injection|RCE|Remote Code Execution|shell_exec|passthru|system\(</field>
+    <description>
+      Suricata: Command injection or remote code execution attempt from $(srcip).
+      Successful RCE gives an attacker full shell access (T1190, T1059).
+    </description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059</id>
+    </mitre>
+    <group>suricata,web_attack,rce,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101314: Web scan / directory brute force -->
+  <rule id="101314" level="10">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET SCAN.*WEB|Nikto|dirb|gobuster|dirbuster|wfuzz|ffuf|feroxbuster</field>
+    <description>
+      Suricata: Web directory scanner detected from $(srcip).
+      Web scanners enumerate hidden endpoints and admin panels (T1595, T1190).
+    </description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+    <group>suricata,web_scan,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       EXPLOIT ATTEMPTS
+       ======================================================== -->
+
+  <!-- Rule 101320: Exploit kit / known CVE detected -->
+  <rule id="101320" level="14">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET EXPLOIT|CVE-|Exploit Kit|Log4Shell|Log4j|ProxyShell|EternalBlue|BlueKeep|Heartbleed|Shellshock|ZeroLogon|PrintNightmare</field>
+    <description>
+      Suricata: Known exploit attempt detected from $(srcip): $(alert.signature).
+      Exploit attempts target unpatched vulnerabilities for initial access or RCE (T1190, T1210).
+    </description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1210</id>
+    </mitre>
+    <group>suricata,exploit,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101321: EternalBlue / SMB exploit attempt -->
+  <rule id="101321" level="15">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">EternalBlue|MS17-010|SMB.*exploit|WannaCry.*445|SMBv1</field>
+    <description>
+      CRITICAL: Suricata detected EternalBlue/MS17-010 exploit attempt from $(srcip).
+      EternalBlue is used by WannaCry, NotPetya, and other major malware families (T1210).
+    </description>
+    <mitre>
+      <id>T1210</id>
+    </mitre>
+    <group>suricata,exploit,eternalblue,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101322: Log4Shell (Log4j RCE) exploit attempt -->
+  <rule id="101322" level="15">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">Log4j|Log4Shell|CVE-2021-44228|jndi:ldap|jndi:rmi|jndi:dns</field>
+    <description>
+      CRITICAL: Suricata detected Log4Shell (CVE-2021-44228) exploit attempt from $(srcip).
+      Log4Shell allows unauthenticated remote code execution via JNDI injection (T1190).
+    </description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>suricata,exploit,log4shell,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       MALWARE C2 COMMUNICATION
+       ======================================================== -->
+
+  <!-- Rule 101330: C2 beacon / malware communication -->
+  <rule id="101330" level="14">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET CNC|ET TROJAN|CobaltStrike|Metasploit|Meterpreter|Sliver|Havoc|BruteRatel|Empire|C2 Beacon|Beacon.*checkin|HTTP.*CnC</field>
+    <description>
+      Suricata: C2 beacon or malware communication detected from $(srcip) → $(dstip).
+      Active C2 communication confirms a live implant on the network (T1071, T1219).
+    </description>
+    <mitre>
+      <id>T1071</id>
+      <id>T1219</id>
+    </mitre>
+    <group>suricata,c2,malware,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101331: Cobalt Strike specific signature -->
+  <rule id="101331" level="15">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">CobaltStrike|Cobalt Strike|ET MALWARE.*CS|cs beacon</field>
+    <description>
+      CRITICAL: Suricata detected Cobalt Strike beacon traffic from $(srcip).
+      Cobalt Strike is the most widely abused C2 framework in enterprise intrusions (T1071.001).
+    </description>
+    <mitre>
+      <id>T1071</id>
+    </mitre>
+    <group>suricata,c2,cobaltstrike,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101332: Tor or anonymization network use -->
+  <rule id="101332" level="12">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET TOR|Tor2web|Onion|TOR Exit Node|ET POLICY Tor</field>
+    <description>
+      Suricata: Tor network traffic detected from $(srcip).
+      Tor usage may indicate attacker exfiltration or C2 over anonymized channel (T1090.003).
+    </description>
+    <mitre>
+      <id>T1090</id>
+    </mitre>
+    <group>suricata,tor,anonymization,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       PORT SCAN (NETWORK-LEVEL)
+       ======================================================== -->
+
+  <!-- Rule 101340: Suricata detects internal host doing port scan -->
+  <rule id="101340" level="13">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.category">attempted-recon|network-scan</field>
+    <field name="srcip">^10\.|^172\.(1[6-9]|2[0-9]|3[01])\.|^192\.168\.</field>
+    <description>
+      Suricata: Internal host $(srcip) performing network scan.
+      Internal scanning suggests a compromised host conducting lateral recon (T1046).
+    </description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+    <group>suricata,internal_scan,lateral_movement,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       POLICY VIOLATIONS
+       ======================================================== -->
+
+  <!-- Rule 101350: Cleartext password over network -->
+  <rule id="101350" level="11">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET POLICY.*Cleartext|Plaintext Password|FTP.*Login|Telnet.*Password|HTTP.*Authorization.*Basic</field>
+    <description>
+      Suricata: Cleartext credentials transmitted over network from $(srcip).
+      Cleartext auth exposes credentials to any network observer (T1040).
+    </description>
+    <mitre>
+      <id>T1040</id>
+    </mitre>
+    <group>suricata,cleartext_creds,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101351: Suspicious user-agent string -->
+  <rule id="101351" level="11">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET POLICY.*user-agent|Python-requests|curl|Wget|Go-http|Nikto|sqlmap|Nessus|nmap.*script|masscan</field>
+    <description>
+      Suricata: Suspicious or tool-based HTTP user-agent from $(srcip).
+      Automated tools and scanners expose themselves via characteristic user-agents (T1595).
+    </description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+    <group>suricata,suspicious_ua,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101352: Repeated Suricata high-severity alerts from same internal IP -->
+  <rule id="101352" level="15" frequency="10" timeframe="120">
+    <if_matched_sid>101300</if_matched_sid>
+    <same_source_ip/>
+    <field name="srcip">^10\.|^172\.(1[6-9]|2[0-9]|3[01])\.|^192\.168\.</field>
+    <description>
+      CRITICAL: 10+ high-severity Suricata alerts from internal host $(srcip) in 120 seconds.
+      A compromised internal host actively attacking the network (T1210, T1046).
+    </description>
+    <mitre>
+      <id>T1210</id>
+      <id>T1046</id>
+    </mitre>
+    <group>suricata,internal_attack,correlation,critical,threat_hunting</group>
+  </rule>
+
+</group>

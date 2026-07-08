@@ -1,0 +1,191 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 1000-collection.xml
+  Tactic : Collection
+  MITRE  : T1560 (Archive Collected Data), T1005 (Local Data),
+           T1119 (Automated Collection), T1213 (Data Repositories)
+  IDs    : 100900 – 100999
+  Author : SOC Detection Engineering Lab
+  ============================================================
+-->
+
+<group name="collection,threat_hunting">
+
+  <!-- Rule 100900: ZIP archive creation — Windows -->
+  <rule id="100900" level="11">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">7z.exe|7za.exe|winrar.exe|powershell.exe|cmd.exe</field>
+    <field name="win.eventdata.commandLine">\.zip|\.7z|\.rar|\.tar|Compress-Archive|a -r|a .*\.7z|a .*\.zip</field>
+    <description>
+      Archive creation detected by $(win.eventdata.user).
+      Creating archives is used to stage data before exfiltration (T1560.001).
+    </description>
+    <mitre>
+      <id>T1560</id>
+    </mitre>
+    <group>collection,archive,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100901: ZIP/tar creation on Linux -->
+  <rule id="100901" level="10">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">zip|tar|gzip|bzip2|7z|rar</field>
+    <field name="audit.execve.a1">-r|-czf|-cjf|-zcvf|/tmp|/dev/shm</field>
+    <description>
+      Archive created in temp directory by $(audit.auid).
+      Compressing data before exfiltration is a common staging step (T1560.001).
+    </description>
+    <mitre>
+      <id>T1560</id>
+    </mitre>
+    <group>collection,archive,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100902: Browser credential/profile files accessed -->
+  <rule id="100902" level="13">
+    <if_group>sysmon_event11</if_group>
+    <field name="win.eventdata.targetFilename">\\Chrome\\User Data\\Default\\Login Data|\\Firefox\\Profiles\\.*logins.json|\\Edge\\User Data\\Default\\Login Data|\\Opera.*Login Data</field>
+    <description>
+      Browser credential database accessed by $(win.eventdata.image).
+      Browser password stores contain plaintext or reversible credentials (T1555.003).
+    </description>
+    <mitre>
+      <id>T1555</id>
+    </mitre>
+    <group>collection,browser_creds,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100903: Office documents bulk access (automated collection) -->
+  <rule id="100903" level="11" frequency="20" timeframe="60">
+    <if_group>sysmon_event11</if_group>
+    <field name="win.eventdata.targetFilename">\.docx|\.xlsx|\.pdf|\.pptx|\.doc|\.xls</field>
+    <same_field>win.eventdata.user</same_field>
+    <description>
+      20+ Office documents accessed by $(win.eventdata.user) in 60 seconds.
+      Bulk document access indicates automated data collection before exfiltration (T1119, T1005).
+    </description>
+    <mitre>
+      <id>T1119</id>
+      <id>T1005</id>
+    </mitre>
+    <group>collection,bulk_docs,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100904: Clipboard data theft -->
+  <rule id="100904" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine">Get-Clipboard|[Windows.Forms.Clipboard]|xclip|xsel|pbpaste</field>
+    <description>
+      Clipboard content accessed via script by $(win.eventdata.user).
+      Clipboard may contain passwords, tokens, or sensitive data (T1115).
+    </description>
+    <mitre>
+      <id>T1115</id>
+    </mitre>
+    <group>collection,clipboard,threat_hunting</group>
+  </rule>
+
+</group>
+
+
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 1100-exfiltration.xml
+  Tactic : Exfiltration
+  MITRE  : T1048 (Exfiltration Over Alt Protocol),
+           T1041 (Exfiltration Over C2), T1071 (App Layer Protocol)
+  IDs    : 101000 – 101099
+  ============================================================
+-->
+
+<group name="exfiltration,threat_hunting">
+
+  <!-- Rule 101000: FTP used for file transfer from Windows -->
+  <rule id="101000" level="11">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">ftp.exe|winscp.exe|filezilla.exe|pscp.exe</field>
+    <description>
+      FTP/SCP client executed by $(win.eventdata.user).
+      FTP/SCP tools can be used to exfiltrate data to external servers (T1048.003).
+    </description>
+    <mitre>
+      <id>T1048</id>
+    </mitre>
+    <group>exfiltration,ftp,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101001: SCP used on Linux for outbound file transfer -->
+  <rule id="101001" level="11">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">scp|rsync|sftp</field>
+    <description>
+      scp/rsync/sftp executed by $(audit.auid) — potential data exfiltration (T1048).
+    </description>
+    <mitre>
+      <id>T1048</id>
+    </mitre>
+    <group>exfiltration,scp,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101002: curl/wget used for HTTP POST (exfil) -->
+  <rule id="101002" level="12">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">curl|wget</field>
+    <field name="audit.execve.a1">-X POST|--data|--upload-file|-T |--post-data</field>
+    <description>
+      HTTP POST via curl/wget detected from $(audit.auid).
+      HTTP POST is commonly used to exfiltrate data to an attacker-controlled server (T1041, T1048).
+    </description>
+    <mitre>
+      <id>T1041</id>
+      <id>T1048</id>
+    </mitre>
+    <group>exfiltration,http_post,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101003: DNS tunneling indicators via Suricata -->
+  <rule id="101003" level="13">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.signature">ET DNS|DNS Tunnel|iodine|dnscat|dns2tcp|EXFIL</field>
+    <description>
+      Suricata: DNS tunneling tool or exfiltration via DNS detected.
+      DNS tunneling encodes data in DNS queries to bypass egress controls (T1071.004).
+    </description>
+    <mitre>
+      <id>T1071</id>
+      <id>T1048</id>
+    </mitre>
+    <group>exfiltration,dns_tunnel,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101004: Large outbound data transfer (Suricata) -->
+  <rule id="101004" level="12">
+    <if_group>suricata_alert</if_group>
+    <field name="alert.category">Policy Violation|Large Upload|Data Loss</field>
+    <description>
+      Suricata: Large outbound data transfer detected from $(srcip).
+      Unexpected large uploads may indicate exfiltration (T1041).
+    </description>
+    <mitre>
+      <id>T1041</id>
+    </mitre>
+    <group>exfiltration,large_transfer,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 101005: Cloud storage upload (PowerShell/curl to cloud hosts) -->
+  <rule id="101005" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine">upload.*amazonaws|upload.*blob.core|upload.*drive.google|upload.*dropbox|put.*pastebin|mega\.nz</field>
+    <description>
+      Upload to cloud storage service detected by $(win.eventdata.user).
+      Exfiltrating data through legitimate cloud services bypasses egress filters (T1567).
+    </description>
+    <mitre>
+      <id>T1567</id>
+    </mitre>
+    <group>exfiltration,cloud_upload,windows,threat_hunting</group>
+  </rule>
+
+</group>

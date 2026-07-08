@@ -1,0 +1,394 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 300-execution.xml
+  Tactic : Execution
+  MITRE  : T1059 (Command & Scripting Interpreter),
+           T1218 (System Binary Proxy Execution - LOLBins)
+  IDs    : 100200 – 100299
+  Author : SOC Detection Engineering Lab
+  Notes  : Covers PowerShell, encoded commands, cmd.exe,
+           wscript/cscript, mshta, rundll32, regsvr32,
+           InstallUtil, certutil, WMIC (Windows)
+           and bash, python, perl, netcat, curl, wget (Linux).
+           Requires Sysmon Event ID 1 on Windows agents.
+  ============================================================
+-->
+
+<group name="execution,threat_hunting">
+
+  <!-- ========================================================
+       POWERSHELL EXECUTION (Windows)
+       Sysmon Event ID 1 — Process Creation
+       Windows Security Event ID 4688 (if Sysmon unavailable)
+       ======================================================== -->
+
+  <!-- Rule 100200: PowerShell execution (baseline) -->
+  <rule id="100200" level="5">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe</field>
+    <description>
+      PowerShell execution by $(win.eventdata.user) on $(win.system.computer).
+      Baseline alert — review context. PowerShell is frequently abused (T1059.001).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,powershell,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100201: PowerShell with encoded command -->
+  <rule id="100201" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe</field>
+    <field name="win.eventdata.commandLine">-enc |-EncodedCommand |-ec |-e </field>
+    <description>
+      PowerShell encoded command detected ($(win.eventdata.user)).
+      Base64-encoded commands are heavily used to bypass logging and detection (T1059.001, T1027).
+    </description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1027</id>
+    </mitre>
+    <group>execution,powershell,encoded,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100202: PowerShell download cradle -->
+  <rule id="100202" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe</field>
+    <field name="win.eventdata.commandLine">IEX|Invoke-Expression|DownloadString|DownloadFile|WebClient|Net.WebClient|Start-BitsTransfer</field>
+    <description>
+      PowerShell download cradle detected from $(win.eventdata.user).
+      Download cradles are used to fetch and execute remote payloads in memory (T1059.001, T1105).
+    </description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1105</id>
+    </mitre>
+    <group>execution,powershell,download,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100203: PowerShell bypass execution policy -->
+  <rule id="100203" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe</field>
+    <field name="win.eventdata.commandLine">-ExecutionPolicy Bypass|-Exec Bypass|-ep bypass|-nop|-NonInteractive|-WindowStyle Hidden</field>
+    <description>
+      PowerShell launched with bypass/hidden flags by $(win.eventdata.user).
+      Bypassing execution policy or hiding the window is a common evasion tactic (T1059.001).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,powershell,bypass,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100204: PowerShell Invoke-Mimikatz or credential dumping keywords -->
+  <rule id="100204" level="15">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe</field>
+    <field name="win.eventdata.commandLine">Invoke-Mimikatz|sekurlsa|DumpCreds|Get-GPPPassword|Invoke-Kerberoast|Get-Hash</field>
+    <description>
+      CRITICAL: PowerShell credential dumping command detected ($(win.eventdata.user)).
+      This is a strong indicator of active credential theft (T1059.001, T1003).
+    </description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1003</id>
+    </mitre>
+    <group>execution,powershell,credential_dumping,critical,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100205: PowerShell spawned by Office application -->
+  <rule id="100205" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">powershell.exe|pwsh.exe</field>
+    <field name="win.eventdata.parentImage">WINWORD.EXE|EXCEL.EXE|OUTLOOK.EXE|POWERPNT.EXE|ONENOTE.EXE</field>
+    <description>
+      PowerShell spawned by Office application ($(win.eventdata.parentImage)).
+      Classic macro or document-based malware execution pattern (T1059.001, T1566).
+    </description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1566</id>
+    </mitre>
+    <group>execution,powershell,office_spawn,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       CMD.EXE SUSPICIOUS USAGE (Windows)
+       ======================================================== -->
+
+  <!-- Rule 100210: cmd.exe spawned by suspicious parent -->
+  <rule id="100210" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">cmd.exe</field>
+    <field name="win.eventdata.parentImage">WINWORD.EXE|EXCEL.EXE|OUTLOOK.EXE|wscript.exe|mshta.exe|regsvr32.exe</field>
+    <description>
+      cmd.exe spawned by suspicious parent process ($(win.eventdata.parentImage)).
+      Indicates document-based or LOLBin-chained execution (T1059.003).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,cmd,suspicious_parent,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100211: cmd.exe with obfuscated carets or commas -->
+  <rule id="100211" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">cmd.exe</field>
+    <field name="win.eventdata.commandLine">c^m^d|p^o^w^e^r|s^e^t |,</field>
+    <description>
+      cmd.exe obfuscation detected — carets or comma tricks to bypass string matching.
+      This is a common defense evasion technique (T1059.003, T1027).
+    </description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1027</id>
+    </mitre>
+    <group>execution,cmd,obfuscation,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       LOLBINS — Living Off the Land Binaries (Windows)
+       These are signed Microsoft binaries abused for execution.
+       T1218 — System Binary Proxy Execution
+       ======================================================== -->
+
+  <!-- Rule 100220: mshta.exe execution -->
+  <rule id="100220" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">mshta.exe</field>
+    <description>
+      mshta.exe executed by $(win.eventdata.user).
+      mshta is used to execute malicious HTA files, often in phishing campaigns (T1218.005).
+    </description>
+    <mitre>
+      <id>T1218</id>
+    </mitre>
+    <group>execution,lolbin,mshta,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100221: rundll32.exe with suspicious arguments -->
+  <rule id="100221" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">rundll32.exe</field>
+    <field name="win.eventdata.commandLine">javascript:|vbscript:|shell32|advpack|ieadvpack|url.dll|http|\.dll,</field>
+    <description>
+      rundll32.exe called with suspicious arguments.
+      rundll32 is abused to proxy execution of malicious DLLs or scripts (T1218.011).
+    </description>
+    <mitre>
+      <id>T1218</id>
+    </mitre>
+    <group>execution,lolbin,rundll32,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100222: regsvr32.exe (Squiblydoo) -->
+  <rule id="100222" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">regsvr32.exe</field>
+    <field name="win.eventdata.commandLine">/s|/u|/i:|http|scrobj|\.sct</field>
+    <description>
+      regsvr32 (Squiblydoo) technique detected from $(win.eventdata.user).
+      regsvr32 can execute COM scriptlets from remote URLs, bypassing AppLocker (T1218.010).
+    </description>
+    <mitre>
+      <id>T1218</id>
+    </mitre>
+    <group>execution,lolbin,regsvr32,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100223: certutil.exe — download or decode -->
+  <rule id="100223" level="14">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">certutil.exe</field>
+    <field name="win.eventdata.commandLine">-urlcache|-decode|-decodehex|-encode|http</field>
+    <description>
+      certutil.exe used for download or Base64 decode by $(win.eventdata.user).
+      certutil is a well-known LOLBin for staging payloads (T1140, T1105).
+    </description>
+    <mitre>
+      <id>T1218</id>
+      <id>T1140</id>
+      <id>T1105</id>
+    </mitre>
+    <group>execution,lolbin,certutil,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100224: wscript.exe / cscript.exe execution -->
+  <rule id="100224" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">wscript.exe|cscript.exe</field>
+    <description>
+      Windows Script Host (wscript/cscript) execution detected by $(win.eventdata.user).
+      Commonly used to execute malicious VBScript or JScript droppers (T1059.005, T1059.007).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,lolbin,wscript,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100225: WMIC execution for remote or local execution -->
+  <rule id="100225" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">WMIC.exe|wmic.exe</field>
+    <field name="win.eventdata.commandLine">process call create|os get|shadowcopy delete|/node:</field>
+    <description>
+      WMIC used for process creation, OS query, shadow copy deletion, or remote node.
+      WMIC is a versatile LOLBin for execution, discovery, and impact (T1047, T1218).
+    </description>
+    <mitre>
+      <id>T1047</id>
+      <id>T1218</id>
+    </mitre>
+    <group>execution,lolbin,wmic,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100226: InstallUtil.exe used as proxy execution -->
+  <rule id="100226" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">InstallUtil.exe</field>
+    <description>
+      InstallUtil.exe executed by $(win.eventdata.user).
+      InstallUtil can be used to bypass AppLocker and execute arbitrary .NET code (T1218.004).
+    </description>
+    <mitre>
+      <id>T1218</id>
+    </mitre>
+    <group>execution,lolbin,installutil,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100227: msiexec.exe loading from network or temp -->
+  <rule id="100227" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image">msiexec.exe</field>
+    <field name="win.eventdata.commandLine">http|ftp|\\|/quiet|/passive|Temp|AppData</field>
+    <description>
+      msiexec.exe loading package from network or temp location.
+      Used to install malicious MSI payloads silently (T1218.007).
+    </description>
+    <mitre>
+      <id>T1218</id>
+    </mitre>
+    <group>execution,lolbin,msiexec,windows,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       LINUX EXECUTION
+       Requires auditd with execve syscall monitoring.
+       ======================================================== -->
+
+  <!-- Rule 100240: Bash script execution from temp/world-writable path -->
+  <rule id="100240" level="12">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">bash|sh|dash|zsh</field>
+    <field name="audit.cwd">/tmp|/dev/shm|/var/tmp|/run/shm</field>
+    <description>
+      Shell script executed from world-writable or temp directory by $(audit.auid).
+      Executing scripts from /tmp is a common post-exploitation pattern (T1059.004).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,shell,linux,temp_exec,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100241: Python used for execution or reverse shell -->
+  <rule id="100241" level="12">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">python|python3|python2</field>
+    <field name="audit.execve.a1">-c|import socket|import subprocess|pty.spawn|os.system|subprocess.call</field>
+    <description>
+      Python one-liner or reverse shell command detected from $(audit.auid).
+      Python -c is commonly used for in-memory execution and reverse shells (T1059.006).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,python,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100242: Perl used for execution or reverse shell -->
+  <rule id="100242" level="12">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">perl</field>
+    <field name="audit.execve.a1">-e|socket|exec|system|/bin/sh</field>
+    <description>
+      Perl one-liner execution detected from $(audit.auid).
+      Perl -e is used for reverse shells and arbitrary code execution (T1059.006).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,perl,linux,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100243: Netcat used for command execution or reverse shell -->
+  <rule id="100243" level="14">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">nc|ncat|netcat</field>
+    <field name="audit.execve.a1">-e|-c|/bin/sh|/bin/bash|--exec</field>
+    <description>
+      Netcat with execution flag detected from $(audit.auid).
+      nc -e /bin/sh is the classic reverse shell technique (T1059.004).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,netcat,linux,reverse_shell,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100244: wget/curl used to download and execute -->
+  <rule id="100244" level="13">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">wget|curl</field>
+    <field name="audit.execve.a1">-O /tmp|-O /dev/shm|bash|sh|pipe|exec|-o /tmp</field>
+    <description>
+      wget/curl downloading to temp directory or piped to shell by $(audit.auid).
+      One-liners like 'curl http://... | bash' are used for remote code execution (T1059.004, T1105).
+    </description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1105</id>
+    </mitre>
+    <group>execution,wget,curl,linux,download_exec,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100245: Executable file dropped in /tmp and executed -->
+  <rule id="100245" level="13">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">/tmp/|/dev/shm/|/var/tmp/</field>
+    <description>
+      Binary executed directly from /tmp or /dev/shm by $(audit.auid).
+      Executing files from writable directories is a strong post-exploitation indicator (T1059).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,linux,temp_exec,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100246: chmod +x on a file in /tmp then execute -->
+  <rule id="100246" level="11">
+    <if_group>auditd</if_group>
+    <field name="audit.execve.a0">chmod</field>
+    <field name="audit.execve.a1">\+x|777|755</field>
+    <field name="audit.cwd">/tmp|/dev/shm|/var/tmp</field>
+    <description>
+      chmod +x applied to file in /tmp or /dev/shm by $(audit.auid).
+      Setting execute bit on files in temp directories precedes payload execution (T1059).
+    </description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>execution,chmod,linux,temp_exec,threat_hunting</group>
+  </rule>
+
+</group>

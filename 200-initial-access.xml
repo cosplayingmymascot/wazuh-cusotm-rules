@@ -1,0 +1,367 @@
+<!--
+  ============================================================
+  Wazuh Threat Hunting Rule Pack
+  File   : 200-initial-access.xml
+  Tactic : Initial Access
+  MITRE  : T1110 (Brute Force), T1078 (Valid Accounts),
+           T1190 (Exploit Public-Facing Application)
+  IDs    : 100100 – 100199
+  Author : SOC Detection Engineering Lab
+  Notes  : Covers SSH brute force, RDP brute force,
+           password spraying, SMB auth failures,
+           web login failures, FTP, and WinRM.
+           Parent SIDs referenced below are standard
+           Wazuh built-in rules — verify in your version.
+  ============================================================
+-->
+
+<group name="initial_access,threat_hunting">
+
+  <!-- ========================================================
+       SSH BRUTE FORCE
+       Wazuh built-in SSH failure SID: 5710, 5712, 5716
+       ======================================================== -->
+
+  <!-- Rule 100100: SSH authentication failure (single event enrichment) -->
+  <rule id="100100" level="8">
+    <if_sid>5710</if_sid>
+    <description>
+      SSH authentication failure from $(srcip).
+      Single failure may indicate a typo or scripted login attempt (T1110.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,ssh,brute_force,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100101: SSH brute force — 5 failures in 60s from same IP -->
+  <rule id="100101" level="12" frequency="5" timeframe="60">
+    <if_matched_sid>100100</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      SSH brute force detected: 5+ failures from $(srcip) in 60 seconds (T1110.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,ssh,brute_force,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100102: SSH brute force — 20 failures in 120s (aggressive) -->
+  <rule id="100102" level="14" frequency="20" timeframe="120">
+    <if_matched_sid>100100</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      Aggressive SSH brute force: 20+ failures from $(srcip) in 120 seconds.
+      High-confidence automated attack (T1110.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,ssh,brute_force,aggressive,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100103: SSH login after brute force — possible success -->
+  <rule id="100103" level="15">
+    <if_matched_sid>100101</if_matched_sid>
+    <if_sid>5715</if_sid>
+    <same_source_ip/>
+    <description>
+      CRITICAL: SSH login succeeded after brute force from $(srcip).
+      Brute force may have succeeded — investigate immediately (T1110.001, T1078).
+    </description>
+    <mitre>
+      <id>T1110</id>
+      <id>T1078</id>
+    </mitre>
+    <group>initial_access,ssh,brute_force,success,critical,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100104: SSH login with invalid user -->
+  <rule id="100104" level="10">
+    <if_sid>5710</if_sid>
+    <match>Invalid user</match>
+    <description>
+      SSH login attempt with invalid username from $(srcip).
+      Username enumeration attempt or credential stuffing (T1110.003).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,ssh,invalid_user,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100105: SSH login attempt to root account -->
+  <rule id="100105" level="12">
+    <if_sid>5710</if_sid>
+    <match>root</match>
+    <description>
+      SSH login attempt targeting root account from $(srcip).
+      Direct root login attempts are high risk (T1110, T1078.003).
+    </description>
+    <mitre>
+      <id>T1110</id>
+      <id>T1078</id>
+    </mitre>
+    <group>initial_access,ssh,root_login,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       RDP BRUTE FORCE
+       Windows Event IDs:
+         4625 — Failed logon
+         4624 — Successful logon
+         Logon Type 10 = RemoteInteractive (RDP)
+       Wazuh decodes these under win.system.eventID
+       ======================================================== -->
+
+  <!-- Rule 100110: RDP authentication failure (single) -->
+  <rule id="100110" level="8">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4625</field>
+    <field name="win.eventdata.logonType">10</field>
+    <description>
+      Windows: RDP authentication failure from $(win.eventdata.ipAddress).
+      Single RDP failure — may indicate brute force beginning (T1110.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,rdp,brute_force,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100111: RDP brute force — 5 failures in 60s -->
+  <rule id="100111" level="12" frequency="5" timeframe="60">
+    <if_matched_sid>100110</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      RDP brute force detected: 5+ failures in 60 seconds from $(srcip) (T1110.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,rdp,brute_force,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100112: RDP brute force — 15 failures in 120s (aggressive) -->
+  <rule id="100112" level="14" frequency="15" timeframe="120">
+    <if_matched_sid>100110</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      Aggressive RDP brute force: 15+ failures in 120s from $(srcip) (T1110.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,rdp,brute_force,aggressive,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100113: RDP success after brute force — critical -->
+  <rule id="100113" level="15">
+    <if_matched_sid>100111</if_matched_sid>
+    <field name="win.system.eventID">4624</field>
+    <field name="win.eventdata.logonType">10</field>
+    <same_source_ip/>
+    <description>
+      CRITICAL: RDP login succeeded after brute force from $(srcip).
+      Attacker may have gained access — investigate immediately (T1110, T1078).
+    </description>
+    <mitre>
+      <id>T1110</id>
+      <id>T1078</id>
+    </mitre>
+    <group>initial_access,rdp,brute_force,success,critical,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       PASSWORD SPRAYING
+       Spraying targets MANY accounts with FEW passwords.
+       Indicator: failures across DIFFERENT usernames from same IP.
+       ======================================================== -->
+
+  <!-- Rule 100120: Multiple account failures from same IP — spray indicator -->
+  <rule id="100120" level="13" frequency="10" timeframe="60">
+    <if_matched_sid>100110</if_matched_sid>
+    <same_source_ip/>
+    <different_dstuser/>
+    <description>
+      Password spray suspected: 10+ failed logins across different accounts from $(srcip).
+      Spraying avoids lockout by using one password across many accounts (T1110.003).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,password_spray,windows,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100121: SSH password spray — multiple users from same IP -->
+  <rule id="100121" level="13" frequency="10" timeframe="60">
+    <if_matched_sid>100100</if_matched_sid>
+    <same_source_ip/>
+    <different_dstuser/>
+    <description>
+      SSH password spray suspected: 10+ failed logins across different usernames from $(srcip).
+      Indicates credential stuffing or spray attack (T1110.003).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,ssh,password_spray,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       SMB AUTHENTICATION FAILURES
+       Windows Event 4625 with Logon Type 3 = Network logon
+       SMB uses type 3 for pass-the-hash / lateral movement
+       ======================================================== -->
+
+  <!-- Rule 100130: SMB authentication failure -->
+  <rule id="100130" level="8">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4625</field>
+    <field name="win.eventdata.logonType">3</field>
+    <description>
+      Windows: SMB/network authentication failure from $(win.eventdata.ipAddress).
+      Could indicate SMB brute force or pass-the-hash attempt (T1110).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,smb,brute_force,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100131: SMB brute force — 5 failures in 60s -->
+  <rule id="100131" level="12" frequency="5" timeframe="60">
+    <if_matched_sid>100130</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      SMB brute force detected: 5+ network auth failures from $(srcip) in 60s (T1110.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,smb,brute_force,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       WEB LOGIN FAILURES
+       Requires web server logs (Apache/Nginx/IIS) parsed by Wazuh.
+       Parent SIDs: 30101 (web log group), or custom decoder match.
+       ======================================================== -->
+
+  <!-- Rule 100140: HTTP 401/403 — single web auth failure -->
+  <rule id="100140" level="6">
+    <if_group>web_log</if_group>
+    <match>^HTTP/\d\.\d 401|^HTTP/\d\.\d 403</match>
+    <description>
+      Web: Authentication failure (401/403) from $(srcip).
+      Single web login failure (T1110).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,web,brute_force,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100141: Web brute force — 10 failures in 60s -->
+  <rule id="100141" level="12" frequency="10" timeframe="60">
+    <if_matched_sid>100140</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      Web brute force: 10+ HTTP 401/403 responses from $(srcip) in 60s (T1110).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,web,brute_force,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100142: WordPress or login endpoint targeted -->
+  <rule id="100142" level="10">
+    <if_group>web_log</if_group>
+    <url>/wp-login|/admin/login|/login|/user/login|/auth</url>
+    <match>^HTTP/\d\.\d 401|^HTTP/\d\.\d 403|POST</match>
+    <description>
+      Web: Login endpoint targeted from $(srcip).
+      Repeated POST to login pages indicates brute force or credential stuffing (T1110).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,web,brute_force,cms,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       FTP BRUTE FORCE
+       Wazuh built-in FTP failure SID: 11200
+       ======================================================== -->
+
+  <!-- Rule 100150: FTP authentication failure -->
+  <rule id="100150" level="8">
+    <if_sid>11200</if_sid>
+    <description>
+      FTP authentication failure from $(srcip) (T1110.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,ftp,brute_force,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100151: FTP brute force — 5 failures in 60s -->
+  <rule id="100151" level="12" frequency="5" timeframe="60">
+    <if_matched_sid>100150</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      FTP brute force detected: 5+ failures from $(srcip) in 60s (T1110.001).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,ftp,brute_force,threat_hunting</group>
+  </rule>
+
+
+  <!-- ========================================================
+       WINRM BRUTE FORCE
+       WinRM uses Windows Event 4625 with Logon Type 3
+       or specific WinRM error messages in the System log.
+       ======================================================== -->
+
+  <!-- Rule 100160: WinRM service access failure -->
+  <rule id="100160" level="8">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">4625</field>
+    <match>WSMan|WinRM|winrm</match>
+    <description>
+      Windows: WinRM authentication failure from $(win.eventdata.ipAddress).
+      WinRM brute force or unauthorized remote management attempt (T1110).
+    </description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>initial_access,winrm,brute_force,threat_hunting</group>
+  </rule>
+
+  <!-- Rule 100161: WinRM brute force — 5 failures in 60s -->
+  <rule id="100161" level="13" frequency="5" timeframe="60">
+    <if_matched_sid>100160</if_matched_sid>
+    <same_source_ip/>
+    <description>
+      WinRM brute force detected: 5+ failures from $(srcip) in 60s.
+      WinRM is a common lateral movement vector when combined with valid creds (T1110, T1021.006).
+    </description>
+    <mitre>
+      <id>T1110</id>
+      <id>T1021</id>
+    </mitre>
+    <group>initial_access,winrm,brute_force,threat_hunting</group>
+  </rule>
+
+</group>
